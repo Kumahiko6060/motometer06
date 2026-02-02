@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>MotoMeter SF Ultimate - V4.6 Katz-Spec Redline-Fixed</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+        :root {
+            --bg-color: #05080a; --text-color: #00ffff; --needle-main: #ff0055;
+            --btn-bg: rgba(0,255,255,0.05); --orange-z: #ffa500; --nav-color: #ffff00;
+        }
+        body.inverted {
+            --bg-color: #dcdcdc; --text-color: #000; --needle-main: #d00;
+            --btn-bg: rgba(0,0,0,0.05); --orange-z: #d47a00; --nav-color: #ff4500;
+        }
+        body { 
+            background: var(--bg-color); color: var(--text-color); 
+            font-family: 'Orbitron', sans-serif, Arial; text-align: center; 
+            margin: 0; overflow: hidden; height: 100vh;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+        }
+        #gauge-container { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; width: 100%; }
+        canvas { width: 100vw; max-width: 600px; height: auto; }
+        #digital-display-container { 
+            margin-top: -100px; height: 150px; display: flex; flex-direction: column; 
+            justify-content: center; align-items: center; width: 320px; pointer-events: none;
+        }
+        .digital-value { font-weight: 700; line-height: 1.0; white-space: nowrap; letter-spacing: -1px; }
+        #gps-speed-big { font-size: 5.2rem; color: #fff; text-shadow: 0 0 15px rgba(0,255,255,0.3); }
+        body.inverted #gps-speed-big { color: #000; text-shadow: none; }
+        #digital-rpm-small { font-size: 2.6rem; color: var(--text-color); opacity: 0.95; }
+        .unit-label { font-size: 0.8rem; opacity: 0.5; margin-left: 5px; font-weight: 400; }
+        #nav-widget {
+            position: absolute; top: env(safe-area-inset-top, 20px); left: 50%; transform: translateX(-50%);
+            z-index: 500; display: none; background: rgba(0,0,0,0.5); padding: 8px 20px; border-radius: 15px;
+            border: 1px solid rgba(255,255,255,0.1); backdrop-filter: blur(5px); align-items: center; gap: 15px;
+        }
+        #nav-arrow { width: 40px; height: 50px; background-color: var(--nav-color); clip-path: polygon(50% 0%, 0% 100%, 50% 80%, 100% 100%); }
+        #nav-dist { font-size: 2.2rem; font-weight: 700; color: var(--nav-color); }
+        #settings-page {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: var(--bg-color); display: none; flex-direction: column;
+            z-index: 2000; overflow-y: auto; padding-bottom: 40px;
+        }
+        .setting-section { border: 1px solid rgba(0,255,255,0.3); width: 92%; margin: 8px auto; padding: 10px; border-radius: 8px; background: rgba(0,0,0,0.3); box-sizing: border-box; }
+        .section-title { font-size: 0.75rem; color: var(--text-color); margin-bottom: 8px; display: block; letter-spacing: 2px; font-weight: bold; }
+        .spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(75px, 1fr)); gap: 6px; }
+        .spec-item { display: flex; flex-direction: column; align-items: center; }
+        .spec-item label { font-size: 0.55rem; margin-bottom: 2px; opacity: 0.7; }
+        .spec-item input, .spec-item select { width: 70px; font-size: 0.85rem; padding: 4px; border: 1px solid var(--text-color); background: #000; color: #fff; text-align: center; border-radius: 4px; }
+        .gear-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+        #map { width: 100%; height: 220px; border: 1px solid var(--text-color); border-radius: 6px; margin-top: 5px; background: #111; }
+        .controls { position: relative; z-index: 5; margin-top: 10px; }
+        .btn { background: var(--btn-bg); border: 1px solid var(--text-color); color: var(--text-color); padding: 10px 20px; border-radius: 5px; font-family: 'Orbitron'; cursor: pointer; margin: 5px; }
+        .btn.active { background: var(--text-color); color: var(--bg-color); }
+    </style>
+</head>
+<body>
+    <div id="nav-widget">
+        <div id="nav-arrow"></div><div id="nav-dist">0m</div>
+    </div>
+    <div id="gauge-container">
+        <canvas id="gaugeCanvas" width="600" height="600"></canvas>
+        <div id="digital-display-container">
+            <div id="digital-rpm-small" class="digital-value">0<span class="unit-label">RPM</span></div>
+            <div id="gps-speed-big" class="digital-value">0<span class="unit-label">km/h</span></div>
+        </div>
+    </div>
+    <div class="controls">
+        <button id="bleConnectBtn" class="btn">BT Connect</button>
+        <button id="demoBtn" class="btn">Demo Mode</button>
+        <button id="configBtn" class="btn">Settings / Map</button>
+    </div>
+    <div id="settings-page">
+        <h2 style="margin-top: 30px;">VEHICLE SPEC</h2>
+        <div class="setting-section">
+            <span class="section-title">ENGINE & TACHO SETTINGS</span>
+            <div class="spec-grid">
+                <div class="spec-item"><label>Primary</label><input type="number" id="spec-primary" step="0.0001" value="3.318"></div>
+                <div class="spec-item"><label>PPR</label><select id="ppr-select"><option value="0.5">0.5</option><option value="1.0" selected>1.0</option><option value="2.0">2.0</option></select></div>
+                <div class="spec-item"><label>Red Line</label><input type="number" id="red-line-input" value="9000"></div>
+            </div>
+        </div>
+        <div class="setting-section">
+            <span class="section-title">FINAL DRIVE & TIRE</span>
+            <div class="spec-grid">
+                <div class="spec-item"><label>Front(T)</label><input type="number" id="spec-drive" value="14"></div>
+                <div class="spec-item"><label>Rear(T)</label><input type="number" id="spec-driven" value="45"></div>
+            </div>
+            <div class="spec-grid" style="margin-top:10px;">
+                <div class="spec-item"><label>Width</label><input type="number" id="tire-w" value="120"></div>
+                <div class="spec-item"><label>Aspect</label><input type="number" id="tire-a" value="70"></div>
+                <div class="spec-item"><label>Rim</label><input type="number" id="tire-r" value="12"></div>
+            </div>
+        </div>
+        <div class="setting-section">
+            <span class="section-title">TRANSMISSION RATIOS</span>
+            <div class="gear-grid">
+                <div class="spec-item"><label>1st</label><input type="number" id="gr-1" value="2.833"></div>
+                <div class="spec-item"><label>2nd</label><input type="number" id="gr-2" value="1.789"></div>
+                <div class="spec-item"><label>3rd</label><input type="number" id="gr-3" value="1.318"></div>
+                <div class="spec-item"><label>4th</label><input type="number" id="gr-4" value="1.040"></div>
+                <div class="spec-item"><label>5th</label><input type="number" id="gr-5" value="0.821"></div>
+                <div class="spec-item"><label>6th</label><input type="number" id="gr-6" value="0.000"></div>
+            </div>
+        </div>
+        <div class="setting-section">
+            <span class="section-title">MAP & HUD</span>
+            <div id="map"></div>
+            <div style="display:flex; justify-content:center; gap:8px; margin:10px 0;">
+                <input type="number" id="target-lat" step="0.000001" placeholder="Lat" style="width:110px;">
+                <input type="number" id="target-lon" step="0.000001" placeholder="Lon" style="width:110px;">
+            </div>
+            <select id="invert-select" style="width:100px; height:30px;"><option value="false">DARK</option><option value="true">LIGHT</option></select>
+            <select id="range-select" style="width:100px; height:30px;"><option value="10000">10k RPM</option><option value="15000">15k RPM</option><option value="20000">20k RPM</option></select>
+        </div>
+        <button id="closeConfigBtn" class="btn" style="margin:20px 0 50px 0; width:85%; font-weight:bold; padding:15px; background:var(--text-color); color:var(--bg-color);">SAVE & APPLY</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gaugeCanvas');
+        const ctx = canvas.getContext('2d');
+        const rpmEl = document.getElementById('digital-rpm-small');
+        const spdEl = document.getElementById('gps-speed-big');
+
+        const CX = 300, CY = 300;
+        let rpm = 0, displayRpm = 0, speedKmH = 0, gear = "N";
+        let maxRpm = 10000, redLine = 9000, shiftLimit = 9500, isInverted = false;
+        let isDemo = false, gearRatioThresholds = [];
+        let curLat = 0, curLon = 0, targetLat = 0, targetLon = 0, currentHeading = 0, displayHeading = 0;
+        let map = null, marker = null, bluetoothDevice = null, isAutoReconnecting = false;
+
+        function initMap() {
+            if (map) { setTimeout(() => map.invalidateSize(), 300); return; }
+            map = L.map('map').setView([targetLat || 35.68, targetLon || 139.76], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+            if (targetLat && targetLon) marker = L.marker([targetLat, targetLon]).addTo(map);
+            map.on('click', (e) => {
+                const lat = e.latlng.lat.toFixed(6), lon = e.latlng.lng.toFixed(6);
+                document.getElementById('target-lat').value = lat; document.getElementById('target-lon').value = lon;
+                if (marker) marker.setLatLng(e.latlng); else marker = L.marker(e.latlng).addTo(map);
+            });
+            setTimeout(() => map.invalidateSize(), 500);
+        }
+
+        function calculateRatios() {
+            const pri = parseFloat(document.getElementById('spec-primary').value) || 1;
+            const dr = parseFloat(document.getElementById('spec-drive').value) || 1;
+            const dn = parseFloat(document.getElementById('spec-driven').value) || 1;
+            const tw = parseFloat(document.getElementById('tire-w').value), ta = parseFloat(document.getElementById('tire-a').value), tr = parseFloat(document.getElementById('tire-r').value);
+            const circ = ((tr * 25.4) + (tw * (ta / 100) * 2)) * Math.PI / 1000;
+            gearRatioThresholds = [];
+            for(let i=1; i<=6; i++) {
+                const gr = parseFloat(document.getElementById(`gr-${i}`).value);
+                if(gr > 0.01) gearRatioThresholds.push((pri * gr * (dn/dr) * 1000) / (60 * circ));
+            }
+        }
+
+        function updateLogic() {
+            if (isDemo) {
+                if (!this.demoG || speedKmH < 1) { this.demoG = 1; this.acc = true; }
+                if (this.acc) {
+                    speedKmH += (6 - this.demoG) * 0.06;
+                    rpm = speedKmH * (gearRatioThresholds[this.demoG-1] || 100);
+                    if (rpm > shiftLimit * 0.98 && this.demoG < gearRatioThresholds.length) { this.demoG++; rpm -= 800; }
+                    if (speedKmH > 160) this.acc = false;
+                } else {
+                    speedKmH -= 0.6; rpm = speedKmH * (gearRatioThresholds[this.demoG-1] || 100);
+                    if (rpm < 3500 && this.demoG > 1) { this.demoG--; rpm += 800; }
+                    if (speedKmH < 2) this.acc = true;
+                }
+            }
+            if (speedKmH >= 3 && rpm > 1000) {
+                const curR = rpm / speedKmH; let best = "?", minD = 999;
+                gearRatioThresholds.forEach((th, i) => { const d = Math.abs(curR - th); if (d < minD && d < th * 0.15) { minD = d; best = (i+1).toString(); }});
+                gear = best;
+            } else { gear = rpm > 500 ? "N" : "-"; }
+            displayRpm += (rpm - displayRpm) * 0.10;
+        }
+
+        function draw() {
+            updateLogic();
+            ctx.clearRect(0,0,600,600);
+            if (displayRpm > shiftLimit && Date.now()%200<100) { ctx.fillStyle="rgba(255,255,255,0.25)"; ctx.fillRect(0,0,600,600); }
+            ctx.beginPath(); ctx.arc(CX,CY,260,Math.PI*0.8,Math.PI*2.2); ctx.strokeStyle="rgba(128,128,128,0.15)"; ctx.lineWidth=30; ctx.stroke();
+            const grd = ctx.createLinearGradient(100,500,500,100); grd.addColorStop(0,"#0ff"); grd.addColorStop(0.7,"#fa0"); grd.addColorStop(1,"#f05");
+            ctx.beginPath(); ctx.arc(CX,CY,260,Math.PI*0.8,Math.PI*0.8+(Math.PI*1.4*Math.min(displayRpm/maxRpm, 1.05))); ctx.strokeStyle=grd; ctx.lineWidth=35; ctx.stroke();
+            for(let i=0; i<=maxRpm; i+=1000) {
+                const a = Math.PI*0.8+(i/maxRpm)*Math.PI*1.4;
+                const isOverRed = i >= redLine;
+                const numberColor = isInverted ? "#000000" : (isOverRed ? "#f05" : varColor('--text-color'));
+                ctx.strokeStyle = isOverRed ? "#f05" : varColor('--text-color');
+                ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(CX+Math.cos(a)*235,CY+Math.sin(a)*235); ctx.lineTo(CX+Math.cos(a)*275,CY+Math.sin(a)*275); ctx.stroke();
+                ctx.fillStyle = numberColor; ctx.font = "bold 24px Orbitron"; ctx.textAlign = "center"; ctx.fillText(i/1000, CX+Math.cos(a)*210, CY+Math.sin(a)*210+8);
+            }
+            const na = Math.PI*0.8+(Math.min(displayRpm,maxRpm*1.05)/maxRpm)*Math.PI*1.4;
+            ctx.save(); ctx.translate(CX,CY); ctx.rotate(na); ctx.beginPath(); ctx.moveTo(0,-10); ctx.lineTo(250,0); ctx.lineTo(0,10); ctx.fillStyle="#f05"; ctx.fill(); ctx.restore();
+            const gearColor = isInverted ? "#000000" : (gear === "N" ? "#fa0" : varColor('--text-color'));
+            ctx.fillStyle = gearColor; ctx.font = "bold 150px Orbitron"; ctx.fillText(gear,CX,CY+40);
+            rpmEl.innerHTML = `${Math.round(displayRpm)}<span class="unit-label">RPM</span>`;
+            spdEl.innerHTML = `${Math.round(speedKmH)}<span class="unit-label">km/h</span>`;
+            if (targetLat != 0) {
+                document.getElementById('nav-widget').style.display="flex";
+                const d = getDist(curLat,curLon,targetLat,targetLon); document.getElementById('nav-dist').innerText=d>1000?(d/1000).toFixed(1)+"k":Math.round(d)+"m";
+                const b = getBear(curLat,curLon,targetLat,targetLon); displayHeading+=(currentHeading-displayHeading)*0.1;
+                document.getElementById('nav-arrow').style.transform=`rotate(${b-displayHeading}deg)`;
+            }
+            requestAnimationFrame(draw);
+        }
+
+        function getDist(l1,o1,l2,o2){ const R=6371e3, p1=l1*Math.PI/180, p2=l2*Math.PI/180, d1=(l2-l1)*Math.PI/180, d2=(o2-o1)*Math.PI/180; const a=Math.sin(d1/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(d2/2)**2; return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a)); }
+        function getBear(l1,o1,l2,o2){ const y=Math.sin((o2-o1)*Math.PI/180)*Math.cos(l2*Math.PI/180), x=Math.cos(l1*Math.PI/180)*Math.sin(l2*Math.PI/180)-Math.sin(l1*Math.PI/180)*Math.cos(l2*Math.PI/180)*Math.cos((o2-o1)*Math.PI/180); return (Math.atan2(y,x)*180/Math.PI+360)%360; }
+        function varColor(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+        
+        document.getElementById('configBtn').onclick=()=>{ document.getElementById('settings-page').style.display='flex'; initMap(); };
+        document.getElementById('closeConfigBtn').onclick=()=>{
+            const s = { 
+                pri:document.getElementById('spec-primary').value, 
+                dr:document.getElementById('spec-drive').value, 
+                dn:document.getElementById('spec-driven').value, 
+                tw:document.getElementById('tire-w').value, 
+                ta:document.getElementById('tire-a').value, 
+                tr:document.getElementById('tire-r').value, 
+                gr:[1,2,3,4,5,6].map(i=>document.getElementById(`gr-${i}`).value), 
+                ppr:document.getElementById('ppr-select').value, 
+                max:document.getElementById('range-select').value, 
+                inv:document.getElementById('invert-select').value, 
+                lat:document.getElementById('target-lat').value, 
+                lon:document.getElementById('target-lon').value,
+                rl:document.getElementById('red-line-input').value
+            };
+            localStorage.setItem('motoV46', JSON.stringify(s)); location.reload();
+        };
+
+        document.getElementById('bleConnectBtn').onclick = async () => {
+            try { 
+                if (!bluetoothDevice) {
+                    bluetoothDevice = await navigator.bluetooth.requestDevice({
+                        filters: [{ namePrefix: 'Moto' }],
+                        optionalServices: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e']
+                    });
+                    bluetoothDevice.addEventListener('gattserverdisconnected', onDisconnected);
+                }
+                await doConnect();
+            } catch (err) { bluetoothDevice = null; }
+        };
+
+        async function doConnect() {
+            if (!bluetoothDevice) return;
+            try {
+                const server = await bluetoothDevice.gatt.connect();
+                const service = await server.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
+                const char = await service.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');
+                await char.startNotifications();
+                char.addEventListener('characteristicvaluechanged', e => {
+                    const v = new TextDecoder().decode(e.target.value).trim();
+                    if(v && !isNaN(v)) rpm = parseInt(v) / parseFloat(document.getElementById('ppr-select').value);
+                });
+                document.getElementById('bleConnectBtn').innerText = "Connected";
+                isAutoReconnecting = false;
+            } catch (e) {
+                if (isAutoReconnecting) setTimeout(doConnect, 5000);
+            }
+        }
+
+        function onDisconnected() {
+            document.getElementById('bleConnectBtn').innerText = "Reconnecting...";
+            isAutoReconnecting = true;
+            setTimeout(doConnect, 5000);
+        }
+
+        const saved = localStorage.getItem('motoV46');
+        if(saved){
+            const s = JSON.parse(saved); 
+            document.getElementById('spec-primary').value=s.pri; 
+            document.getElementById('spec-drive').value=s.dr; 
+            document.getElementById('spec-driven').value=s.dn; 
+            document.getElementById('tire-w').value=s.tw; 
+            document.getElementById('tire-a').value=s.ta; 
+            document.getElementById('tire-r').value=s.tr; 
+            s.gr.forEach((v,i)=>document.getElementById(`gr-${i+1}`).value=v); 
+            document.getElementById('ppr-select').value=s.ppr; 
+            document.getElementById('range-select').value=s.max; 
+            document.getElementById('invert-select').value=s.inv; 
+            document.getElementById('target-lat').value=s.lat; 
+            document.getElementById('target-lon').value=s.lon;
+            document.getElementById('red-line-input').value=s.rl || 9000;
+            
+            maxRpm=parseInt(s.max); 
+            redLine=parseInt(s.rl || 9000); 
+            shiftLimit=redLine + 500; 
+            isInverted=s.inv==="true"; 
+            document.body.className=isInverted?"inverted":""; 
+            targetLat=parseFloat(s.lat); 
+            targetLon=parseFloat(s.lon);
+        }
+        
+        calculateRatios();
+        navigator.geolocation.watchPosition(p=>{ curLat=p.coords.latitude; curLon=p.coords.longitude; if(!isDemo&&p.coords.speed) speedKmH=p.coords.speed*3.6; if(p.coords.heading) currentHeading=p.coords.heading; },null,{enableHighAccuracy:true});
+        document.getElementById('demoBtn').onclick=(e)=>{ isDemo=!isDemo; e.target.classList.toggle('active'); };
+        requestAnimationFrame(draw);
+    </script>
+</body>
+</html>
